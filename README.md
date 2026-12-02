@@ -23,8 +23,32 @@ Database `woodies.db` dibuat otomatis saat pertama kali dijalankan.
 
 1. Push folder ini ke GitHub.
 2. Buka share.streamlit.io, login dengan GitHub, pilih repo ini, file utama `app.py`, lalu Deploy.
-3. Catatan: penyimpanan file di Streamlit Cloud bersifat sementara. Data hasil edit bisa hilang saat aplikasi restart.
-   Gunakan menu **Import & Export** untuk menyimpan cadangan, atau ganti SQLite dengan database online (mis. Supabase).
+3. Tanpa konfigurasi database online, aplikasi memakai SQLite lokal. Penyimpanan lokal Community Cloud bisa hilang saat restart.
+   Untuk penyimpanan permanen, siapkan Supabase seperti petunjuk di bawah.
+
+## Penyimpanan permanen dengan Supabase (opsional)
+
+1. Buat proyek Supabase, lalu jalankan SQL berikut di SQL Editor:
+
+   ```sql
+   create table public.woodies_data (
+     table_name text primary key,
+     data jsonb not null
+   );
+   ```
+
+2. Salin Project URL dan `service_role` key dari Project Settings > API. Jangan masukkan key ke kode atau repositori.
+3. Di Streamlit Community Cloud, buka App > Settings > Secrets dan tambahkan:
+
+   ```toml
+   SUPABASE_URL = "https://PROJECT_REF.supabase.co"
+   SUPABASE_KEY = "service_role_key"
+   ```
+
+   Key hanya digunakan oleh server aplikasi. Jangan gunakan key ini di browser atau membagikannya.
+4. Restart aplikasi. Data tabel akan dimuat dan disimpan melalui Supabase. Jika kedua secret tidak diisi,
+   aplikasi otomatis memakai SQLite. Jika konfigurasi Supabase ada tetapi koneksi gagal, aplikasi menampilkan error
+   dan tidak diam-diam menulis ke penyimpanan yang berbeda.
 
 ## Membatasi pengubahan data (opsional)
 
@@ -41,8 +65,8 @@ Import hanya bisa diubah setelah kode admin dimasukkan di sidebar.
 ## Struktur
 
 ```
-app.py            halaman Streamlit
-core/db.py        database SQLite dan data awal
+app.py            halaman Streamlit dan navigasi
+core/db.py        penyimpanan SQLite/Supabase dan data awal
 core/models.py    model LP, Goal Programming, Transportasi
 core/pipeline.py  penyambung tiga metode, simulasi
 core/io.py        import/export Excel, JSON, PDF, validasi

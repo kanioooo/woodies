@@ -4,6 +4,8 @@ Menyambungkan tiga metode (Linear Programming, Goal Programming, Transportasi)
 dengan data master yang bisa diubah (CRUD), import/export data, dan laporan unduhan.
 Jalankan:  streamlit run app.py
 """
+import uuid
+
 import altair as alt
 import numpy as np
 import pandas as pd
@@ -12,7 +14,8 @@ import streamlit as st
 from core import db, io as cio, models as m
 from core.pipeline import hitung_semua, rupiah, rute_optimum, sweep_target, tabel_transport
 
-st.set_page_config(page_title="Sistem Optimasi Mebel", page_icon="🪵", layout="wide")
+st.set_page_config(page_title="Sistem Optimasi Mebel", page_icon="🪵", layout="wide",
+                   initial_sidebar_state="expanded")
 
 
 # --------------------------------------------------------------------------
@@ -49,6 +52,21 @@ h2,h3{color:#3B2A1A}
 .brand .s{font-size:.78rem;color:#d9c6a8}
 .note{background:#F1E9DC;border-left:4px solid #C8963E;border-radius:8px;padding:.7rem .9rem;color:#4a3a28;margin:.4rem 0 .8rem}
 .foot{text-align:center;color:#9a8a76;font-size:.8rem;margin-top:2.2rem}
+[data-testid="stSidebarNav"] a{min-height:48px;border-radius:10px;margin:.2rem 0;padding:.6rem .75rem;
+ transition:background-color .15s ease,color .15s ease}
+[data-testid="stSidebarNav"] a:hover{background:#5b432b;color:#fff}
+[data-testid="stSidebarNav"] a[aria-current="page"]{background:#C8963E;color:#2B2118;font-weight:700}
+[data-testid="stSidebarCollapsedControl"]{display:flex!important;visibility:visible!important;opacity:1!important;
+ position:fixed;top:.65rem;left:.65rem;z-index:100001;background:#3B2A1A!important;border:2px solid #E0B36A;
+ border-radius:10px;box-shadow:0 2px 8px #0004}
+[data-testid="stSidebarCollapsedControl"] button{min-width:44px;min-height:44px;color:#F3E9DA!important}
+[data-testid="stSidebar"] button[data-testid*="Collapse"],[data-testid="stSidebar"] button[kind="header"]{
+ min-width:44px;min-height:44px;color:#F3E9DA}
+@media(max-width:768px){
+ .block-container{padding-top:4.2rem;padding-left:1rem;padding-right:1rem}
+ [data-testid="stSidebar"]{z-index:100000}
+ [data-testid="stSidebarNav"] a{min-height:52px}
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -120,25 +138,55 @@ def pesan_flash():
         st.success(st.session_state.pop("pesan"))
 
 
+def cara_baca(teks):
+    st.info("**Cara membaca hasil ini**\n\n" + teks)
+
+
+def ringkasan_teks(ring, gp=None):
+    teks = (
+        f"Produksi: {ring['total_unit']} unit per minggu\n"
+        f"Keuntungan produksi: {rupiah(ring['keuntungan_produksi'])}\n"
+        f"Biaya kirim: {rupiah(ring['biaya_kirim'])}\n"
+        f"Keuntungan bersih: {rupiah(ring['keuntungan_bersih'])}"
+    )
+    if gp is not None and len(gp["x"]):
+        utama = gp["x"].idxmax()
+        teks += f"\nProduksi terbanyak: {nama_pr.get(utama, utama)} {gp['x'].loc[utama]:g} unit"
+    return teks
+
+
+def simpan_skenario(nama, ring, gp):
+    items = st.session_state.setdefault("riwayat_skenario", [])
+    items.append({
+        "id": uuid.uuid4().hex,
+        "nama": nama,
+        "ringkasan": dict(ring),
+        "produksi": gp["x"].to_dict(),
+    })
+
+
 # --------------------------------------------------------------------------
 # Data dan navigasi
 # --------------------------------------------------------------------------
-d = db.muat_semua()
-kode_pr = d["produk"]["kode"].astype(str).tolist()
-nama_pr = dict(zip(d["produk"]["kode"], d["produk"]["nama"]))
-
-MENU = ["🏠  Beranda", "📊  Ringkasan", "📈  Linear Programming", "🎯  Goal Programming",
-        "🚚  Transportasi", "🧪  Simulasi", "🗂️  Data Master", "📥  Import & Export", "📘  Panduan & Metodologi"]
-
 with st.sidebar:
     st.markdown('<div class="brand"><div class="n">🪵 WOODIES</div>'
                 '<div class="s">Sistem Pendukung Keputusan<br>Produksi dan Distribusi Mebel</div></div>',
                 unsafe_allow_html=True)
-    halaman = st.radio("Menu", MENU, label_visibility="collapsed")
-    st.markdown("---")
-    gp_bulat = st.checkbox("Bulatkan solusi goal programming", value=True,
-                           help="Produk berupa unit utuh, sehingga solusi pecahan dibulatkan lalu diuji ulang (seperti pada laporan).")
-    st.caption("Total unit hasil goal programming otomatis menjadi total pasokan pada model transportasi.")
+
+try:
+    d = db.muat_semua()
+except (RuntimeError, ValueError) as ex:
+    st.error(f"Data tidak dapat dimuat. Periksa konfigurasi penyimpanan Supabase: {ex}")
+    st.stop()
+
+kode_pr = d["produk"]["kode"].astype(str).tolist()
+nama_pr = dict(zip(d["produk"]["kode"], d["produk"]["nama"]))
+
+with st.expander("Pengaturan", expanded=False):
+    gp_bulat = st.checkbox(
+        "Bulatkan solusi goal programming", value=True,
+        help="Produk berupa unit utuh, sehingga solusi pecahan dibulatkan lalu diuji ulang seperti pada laporan.",
+    )
 
 
 def admin_ok() -> bool:
@@ -156,11 +204,6 @@ try:
     _pin_aktif = bool(st.secrets.get("ADMIN_PIN", ""))
 except Exception:  # noqa: BLE001
     _pin_aktif = False
-if _pin_aktif:
-    with st.sidebar:
-        st.text_input("Kode admin (untuk mengubah data)", type="password", key="kode_admin")
-        st.caption("Mode admin aktif." if admin_ok() else "Mode lihat saja.")
-
 galat = cio.validasi(d)
 if galat:
     st.error("Data tidak valid, perbaiki di menu Data Master:\n\n" + "\n".join(f"- {g}" for g in galat))
@@ -204,12 +247,21 @@ def bersihkan(nama, df):
 
 def simpan_tabel(nama, df):
     baru = db.rapikan({**d, nama: bersihkan(nama, df)})
+    if nama == "sumber_daya":
+        kode_tersedia = set(baru["sumber_daya"]["kode"].astype(str))
+        sasaran = baru["sasaran"]
+        baru["sasaran"] = sasaran[
+            ~((sasaran["jenis"] == "sumber_daya") & ~sasaran["sumber_kode"].astype(str).isin(kode_tersedia))
+        ].reset_index(drop=True)
     err = cio.validasi(baru)
     if err:
         st.error("Perubahan belum disimpan:\n\n" + "\n".join(f"- {e}" for e in err))
         return
     db.simpan_semua(baru)
-    st.session_state["pesan"] = f"Tabel '{nama}' berhasil disimpan."
+    pesan = f"Tabel '{nama}' berhasil disimpan."
+    if nama == "sumber_daya" and len(baru["sasaran"]) < len(d["sasaran"]):
+        pesan += " Sasaran GP untuk sumber daya yang dihapus ikut dihapus."
+    st.session_state["pesan"] = pesan
     st.rerun()
 
 
@@ -220,17 +272,33 @@ def halaman_beranda():
     peng = db.pengaturan_dict(d["pengaturan"])
     hero("Sistem Pendukung Keputusan Usaha Mebel Kayu",
          f"{peng.get('nama_usaha', '')}: dari rencana produksi sampai pengiriman ke pasar dalam satu alur keputusan")
+    st.subheader("Mulai Cepat")
     st.markdown(
         '<div class="flow">'
-        '<div class="step"><span class="no">1</span><br><b>Linear Programming</b>'
-        '<p>Berapa unit tiap produk agar keuntungan maksimum dengan sumber daya terbatas.</p></div>'
-        '<div class="arrow">➜</div>'
-        '<div class="step"><span class="no">2</span><br><b>Goal Programming</b>'
-        '<p>Keputusan produksi yang menyeimbangkan beberapa sasaran menurut prioritas manajemen.</p></div>'
-        '<div class="arrow">➜</div>'
-        '<div class="step"><span class="no">3</span><br><b>Transportasi</b>'
-        '<p>Pengiriman seluruh hasil produksi dari workshop ke pasar dengan biaya kirim terkecil.</p></div>'
+        '<div class="step"><span class="no">1</span><br><b>🗂️ Lihat data</b>'
+        '<p>Pastikan produk, anggaran, kapasitas, dan permintaan sudah sesuai.</p></div>'
+        '<div class="arrow">›</div>'
+        '<div class="step"><span class="no">2</span><br><b>📊 Baca hasil</b>'
+        '<p>Lihat rencana produksi dan biaya pengiriman yang disarankan.</p></div>'
+        '<div class="arrow">›</div>'
+        '<div class="step"><span class="no">3</span><br><b>🧪 Coba simulasi</b>'
+        '<p>Ubah target atau anggaran untuk memahami dampak keputusan.</p></div>'
         '</div>', unsafe_allow_html=True)
+    cepat = st.columns(3)
+    cepat[0].page_link(PAGES["Data Master"], label="Buka Data Master", icon=":material/table_view:")
+    cepat[1].page_link(PAGES["Ringkasan"], label="Baca Ringkasan", icon=":material/assessment:")
+    cepat[2].page_link(PAGES["Simulasi"], label="Coba Simulasi", icon=":material/science:")
+    if admin_ok():
+        if st.button("Muat data contoh Bab 3", type="primary",
+                     help="Mengganti seluruh data saat ini dengan contoh laporan Bab 3."):
+            try:
+                db.reset_ke_awal()
+                st.session_state["pesan"] = "Data contoh Bab 3 berhasil dimuat."
+                st.rerun()
+            except (RuntimeError, ValueError) as ex:
+                st.error(f"Data contoh gagal dimuat: {ex}")
+    else:
+        st.caption("Masuk sebagai admin di sidebar untuk memuat ulang data contoh Bab 3.")
     st.caption("Koefisien Goal Programming sama dengan Linear Programming, dan total unit hasil Goal Programming menjadi total pasokan Transportasi.")
     if hasil and hasil["ringkasan"]:
         r = hasil["ringkasan"]
@@ -359,7 +427,8 @@ def halaman_io():
     st.subheader("Import")
     st.caption("Gunakan berkas hasil unduhan di atas sebagai templat. Excel: nama sheet sama dengan nama tabel. "
                "JSON: struktur db_mebel.json (pengaturan, sumber_daya, produk, laporan, opsional sasaran, workshop, pasar, ongkos).")
-    f = st.file_uploader("Pilih berkas .xlsx atau .json", type=["xlsx", "json"])
+    f = st.file_uploader("Pilih berkas .xlsx atau .json", type=["xlsx", "json"],
+                         help="Gunakan berkas yang diunduh dari aplikasi agar nama kolom dan tabel sesuai.")
     if f is not None:
         try:
             baru = cio.import_json(f.getvalue().decode("utf-8"), d) if f.name.lower().endswith(".json") \
@@ -372,7 +441,11 @@ def halaman_io():
                            f"{len(baru['workshop'])} workshop, {len(baru['pasar'])} pasar, {len(baru['laporan'])} laporan.")
                 tampil(baru["produk"])
                 if st.button("Terapkan ke database (menimpa data saat ini)"):
-                    db.simpan_semua(baru)
+                    try:
+                        db.simpan_semua(baru)
+                    except (RuntimeError, ValueError) as ex:
+                        st.error(f"Gagal menyimpan perubahan ke database: {ex}")
+                        return
                     st.session_state["pesan"] = "Data berhasil diimpor."
                     st.rerun()
         except Exception as ex:  # noqa: BLE001
@@ -381,19 +454,27 @@ def halaman_io():
     st.subheader("Kembalikan data awal")
     if st.checkbox("Saya mengerti semua data saat ini akan diganti dengan data awal dari Bab 3"):
         if st.button("Reset ke data awal"):
-            db.reset_ke_awal()
-            st.session_state["pesan"] = "Data dikembalikan ke data awal."
-            st.rerun()
+            try:
+                db.reset_ke_awal()
+                st.session_state["pesan"] = "Data dikembalikan ke data awal."
+                st.rerun()
+            except (RuntimeError, ValueError) as ex:
+                st.error(f"Data awal gagal dimuat: {ex}")
 
 
 def halaman_lp():
     hero("Metode 1: Linear Programming", "Maksimasi keuntungan mingguan dengan kendala anggaran sumber daya")
     if not hasil:
+        st.warning("Hasil belum tersedia. Lengkapi data produk, sumber daya, dan koefisien biaya di Data Master.")
         return
-    bulat = st.checkbox("Cari solusi bilangan bulat optimal (Integer Programming)", value=False)
+    bulat = st.checkbox(
+        "Cari solusi bilangan bulat optimal (Integer Programming)", value=False,
+        help="Gunakan opsi ini jika jumlah produk wajib berupa unit utuh. Perhitungan dapat lebih lama.",
+    )
     lp = hasil["lp"] if not bulat else m.solve_lp(d["produk"], d["biaya"], d["sumber_daya"], bulat=True)
     if lp["status"] != "optimum":
-        st.error(lp.get("pesan", "Model tidak layak."))
+        st.error("Model Linear Programming belum dapat diselesaikan. Periksa anggaran, koefisien biaya, "
+                 "dan keuntungan produk di Data Master. " + lp.get("pesan", ""))
         return
     with st.expander("Rumusan model"):
         pr, sd = d["produk"], d["sumber_daya"]
@@ -414,6 +495,11 @@ def halaman_lp():
         tampil(x, desimal=0 if bulat else 2)
     with b2:
         tampilkan(grafik_batang(x, "Produk", "Jumlah (unit)", fmt=".1f" if not bulat else ".0f", tinggi=260))
+    if len(lp["x"]):
+        utama = lp["x"].idxmax()
+        jumlah = lp["x"].loc[utama]
+        cara_baca(f"Keuntungan maksimum yang diperkirakan adalah {rupiah(lp['Z'])} per minggu. "
+                  f"Jumlah terbanyak diproduksi adalah {nama_pr.get(utama, utama)} sebanyak {jumlah:.2f} unit.")
     st.subheader("Pemakaian sumber daya dan harga bayangan")
     t = lp["tabel_sd"].copy()
     tampil(t, desimal=2)
@@ -424,15 +510,96 @@ def halaman_lp():
                 f"menaikkan keuntungan maksimum sekitar Rp{titik(top['Harga bayangan'], 2)}.")
     else:
         st.caption("Harga bayangan hanya tersedia pada solusi kontinu.")
+    if not bulat and st.button("Hitung analisis sensitivitas", help="Cari rentang perubahan satu per satu yang mempertahankan kombinasi produk optimal.",
+                               key="hitung_sensitivitas_lp"):
+        def batas_komposisi(nilai, pemecah, minimum=0):
+            referensi = pemecah(nilai)
+            if referensi["status"] != "optimum":
+                return minimum, nilai
+            aktif = set(referensi["x"].index[referensi["x"].abs() > 1e-6])
+
+            def stabil(uji):
+                hasil_uji = pemecah(uji)
+                return hasil_uji["status"] == "optimum" and set(
+                    hasil_uji["x"].index[hasil_uji["x"].abs() > 1e-6]
+                ) == aktif
+
+            if stabil(minimum):
+                bawah = minimum
+            else:
+                luar, dalam = minimum, nilai
+                for _ in range(12):
+                    tengah = (luar + dalam) / 2
+                    if stabil(tengah):
+                        dalam = tengah
+                    else:
+                        luar = tengah
+                bawah = dalam
+
+            langkah = max(abs(nilai) * .1, 1)
+            aman, luar = nilai, nilai + langkah
+            for _ in range(8):
+                if not stabil(luar):
+                    break
+                aman, langkah, luar = luar, langkah * 2, luar + langkah * 2
+            else:
+                    return bawah, f"sekurangnya Rp{titik(aman)} (batas belum ditemukan)"
+            dalam = aman
+            for _ in range(12):
+                tengah = (dalam + luar) / 2
+                if stabil(tengah):
+                    dalam = tengah
+                else:
+                    luar = tengah
+            return bawah, dalam
+
+        sensitivitas = []
+        for i, baris in d["sumber_daya"].reset_index(drop=True).iterrows():
+            nilai = float(baris["anggaran"])
+
+            def pecah_anggaran(uji, idx=i):
+                sumber_uji = d["sumber_daya"].copy()
+                sumber_uji.iloc[idx, sumber_uji.columns.get_loc("anggaran")] = uji
+                return m.solve_lp(d["produk"], d["biaya"], sumber_uji)
+
+            rendah, tinggi = batas_komposisi(nilai, pecah_anggaran)
+            sensitivitas.append({"Parameter": f"Anggaran {baris['nama']} (Rp)",
+                                 "Batas bawah": f"Rp{titik(rendah)}",
+                                 "Batas atas": (tinggi if isinstance(tinggi, str) else f"Rp{titik(tinggi)}")})
+        for i, baris in d["produk"].reset_index(drop=True).iterrows():
+            nilai = float(baris["keuntungan"])
+
+            def pecah_keuntungan(uji, idx=i):
+                produk_uji = d["produk"].copy()
+                produk_uji.iloc[idx, produk_uji.columns.get_loc("keuntungan")] = uji
+                return m.solve_lp(produk_uji, d["biaya"], d["sumber_daya"])
+
+            rendah, tinggi = batas_komposisi(nilai, pecah_keuntungan)
+            sensitivitas.append({"Parameter": f"Keuntungan {baris['nama']} (Rp/unit)",
+                                 "Batas bawah": f"Rp{titik(rendah)}",
+                                 "Batas atas": (tinggi if isinstance(tinggi, str) else f"Rp{titik(tinggi)}")})
+        st.session_state["hasil_sensitivitas_lp"] = {
+            "tabel": pd.DataFrame(sensitivitas),
+            "masukan": {k: d[k].copy() for k in ("produk", "biaya", "sumber_daya")},
+        }
+    hasil_sensitivitas = st.session_state.get("hasil_sensitivitas_lp")
+    sensitivitas_sesuai = hasil_sensitivitas and all(
+        hasil_sensitivitas["masukan"][k].equals(d[k]) for k in ("produk", "biaya", "sumber_daya")
+    )
+    if not bulat and sensitivitas_sesuai:
+        st.caption("Rentang dihitung dengan perubahan satu parameter pada satu waktu. Kombinasi produk optimal tidak berubah di dalam rentang; angka ditaksir secara numerik.")
+        st.dataframe(hasil_sensitivitas["tabel"], hide_index=True)
 
 
 def halaman_gp():
     hero("Metode 2: Goal Programming", "Pemrograman sasaran berprioritas (preemptive) untuk keputusan produksi yang seimbang")
     if not hasil:
+        st.warning("Hasil belum tersedia. Lengkapi data sasaran dan sumber daya di Data Master.")
         return
     gp = hasil["gp"]
     if gp["status"] != "optimum":
-        st.error(gp.get("pesan", "Model tidak layak."))
+        st.error("Model sasaran belum memiliki solusi. Periksa target dan anggaran kendala keras di Data Master. "
+                 + gp.get("pesan", ""))
         return
     c = st.columns(3)
     c[0].metric("Total produksi", f"{gp['total_unit']} unit/mgg")
@@ -446,6 +613,11 @@ def halaman_gp():
         tampil(x, desimal=2)
     with b:
         tampilkan(grafik_batang(x, "Produk", "Dipakai (unit)", fmt=".0f", tinggi=250))
+    if len(gp["x"]):
+        utama = gp["x"].idxmax()
+        cara_baca(f"Rencana ini menghasilkan {gp['total_unit']} unit dengan keuntungan "
+                  f"{rupiah(gp['keuntungan'])}. Produksi terbanyak adalah {nama_pr.get(utama, utama)} "
+                  f"sebanyak {gp['x'].loc[utama]:g} unit.")
     st.subheader("Pencapaian sasaran")
     ts = gp["tabel_sasaran"]
     tampil(ts)
@@ -469,11 +641,16 @@ def halaman_gp():
 
 def halaman_transport():
     hero("Metode 3: Transportasi", "Distribusi produk jadi dari workshop ke pasar dengan biaya kirim minimum")
-    if not hasil or not hasil["tr"]:
+    if not hasil:
+        st.warning("Hasil belum tersedia. Periksa data produksi di Data Master.")
+        return
+    if not hasil["tr"]:
+        st.warning("Rencana pengiriman belum tersedia karena Goal Programming belum menghasilkan solusi.")
         return
     tr = hasil["tr"]
     if tr["status"] != "optimum":
-        st.error(tr.get("pesan", "Model tidak layak."))
+        st.error("Pengiriman belum dapat dihitung. Pastikan kapasitas workshop, permintaan pasar, dan biaya kirim terisi dengan benar. "
+                 + tr.get("pesan", ""))
         return
     st.caption(f"Total pasokan {int(tr['pasokan'].sum())} unit berasal dari hasil goal programming, dan total permintaan {int(tr['permintaan'].sum())} unit.")
     for ct in tr["catatan"]:
@@ -504,6 +681,35 @@ def halaman_transport():
     st.subheader("Tahap 2: solusi optimum dan uji optimalitas")
     opt = tr["optimum"]
     tampil(tabel_transport(opt["X"], tr["nama_s"], tr["nama_d"], tr["pasokan"], tr["permintaan"]).reset_index().rename(columns={"index": "Dari \\ Ke"}))
+    awal_vam = tr["awal"]["VAM"][0]
+    perubahan = opt["X"] - awal_vam
+    pindah = []
+    for i, j in zip(*np.where(np.abs(perubahan) > 1e-6)):
+        pindah.append({"Rute": f"{tr['nama_s'][i]} -> {tr['nama_d'][j]}",
+                       "Perubahan alokasi (unit)": perubahan[i, j]})
+    st.subheader("Perbaikan dari VAM dengan stepping stone / MODI")
+    biaya_vam = tr["awal"]["VAM"][1]
+    penghematan_vam = biaya_vam - opt["biaya"]
+    st.write(f"Biaya awal VAM **{rupiah(biaya_vam)}** menjadi **{rupiah(opt['biaya'])}**, "
+             f"lebih hemat **{rupiah(penghematan_vam)}** setelah uji indeks perbaikan.")
+    if pindah:
+        st.caption("Tabel menunjukkan sel yang berubah. Angka positif berarti alokasi bertambah, angka negatif berarti berkurang.")
+        tampil(pd.DataFrame(pindah))
+        if "Klaten" in tr["nama_s"] and "Probolinggo" in tr["nama_d"]:
+            ki, pj = tr["nama_s"].index("Klaten"), tr["nama_d"].index("Probolinggo")
+            if abs(perubahan[ki, pj]) > 1e-6:
+                if (len(pindah) == 4 and np.isclose(biaya_vam, 1_847_000)
+                        and np.isclose(opt["biaya"], 1_821_000)):
+                    arah = "bertambah" if perubahan[ki, pj] > 0 else "berkurang"
+                    st.info(f"Iterasi 1: alokasi Klaten ke Probolinggo {arah} "
+                            f"{abs(perubahan[ki, pj]):g} unit. Biaya turun dari Rp1.847.000 menjadi Rp1.821.000.")
+                else:
+                    st.info(f"Salah satu sel yang berubah adalah Klaten ke Probolinggo: "
+                            f"{perubahan[ki, pj]:+g} unit.")
+    else:
+        st.success("Solusi awal VAM sudah sama dengan solusi optimum.")
+    cara_baca(f"Biaya pengiriman terendah adalah {rupiah(opt['biaya'])}. "
+              "Perhatikan perubahan alokasi dari VAM: pemindahan unit ke rute yang lebih murah menurunkan total biaya.")
     c = st.columns(3)
     c[0].metric("Biaya kirim optimum", rupiah(opt["biaya"]))
     c[1].metric("Penghematan dibanding NWC", rupiah(tr["penghematan"]))
@@ -537,6 +743,12 @@ def halaman_ringkasan():
     c[1].metric("Keuntungan produksi", rupiah(r["keuntungan_produksi"]))
     c[2].metric("Biaya kirim", rupiah(r["biaya_kirim"]))
     c[3].metric("Keuntungan bersih (estimasi)", rupiah(r["keuntungan_bersih"]))
+    utama = gp["x"].idxmax() if len(gp["x"]) else None
+    paling_banyak = (f" Produksi terbanyak adalah {nama_pr.get(utama, utama)} sebanyak {gp['x'].loc[utama]:g} unit."
+                     if utama is not None else "")
+    cara_baca(f"Produksi berjumlah {r['total_unit']} unit per minggu dengan keuntungan "
+              f"{rupiah(r['keuntungan_produksi'])}. Setelah biaya kirim, keuntungan bersih diperkirakan "
+              f"{rupiah(r['keuntungan_bersih'])}.{paling_banyak}")
     st.caption("Keuntungan bersih = keuntungan produksi (goal programming) dikurangi biaya kirim optimum (transportasi). "
                "Keuntungan per unit pada data sudah memperhitungkan biaya sumber daya, sedangkan biaya kirim belum.")
     st.subheader("Alur keputusan")
@@ -570,27 +782,37 @@ def halaman_ringkasan():
     c[0].download_button("📕 Laporan PDF", cio.export_pdf(d, hasil), "laporan_mebel.pdf", "application/pdf")
     c[1].download_button("📗 Excel lengkap", cio.export_excel(d, hasil), "mebel_lengkap.xlsx",
                          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    if st.button("Salin ringkasan", help="Tampilkan teks ringkas. Gunakan ikon salin pada kotak teks di bawah."):
+        st.session_state["tampilkan_ringkasan_salin"] = True
+    if st.session_state.get("tampilkan_ringkasan_salin"):
+        st.code(ringkasan_teks(r, gp), language=None)
+        st.caption("Pilih ikon salin pada kotak untuk menyalin teks ke laporan.")
 
 
 def halaman_simulasi():
     hero("Simulasi: Bagaimana Jika?", "Ubah target dan anggaran, lihat dampaknya tanpa mengubah data master")
     if not hasil:
+        st.warning("Simulasi belum dapat dijalankan. Periksa data dan hasil model terlebih dahulu.")
         return
     base_t = float(d["sasaran"].loc[d["sasaran"]["jenis"] == "keuntungan", "target"].iloc[0]) if (d["sasaran"]["jenis"] == "keuntungan").any() else 5_500_000
     sim = {k: v.copy() for k, v in d.items()}
     col_a, col_b = st.columns([1.2, 1])
     with col_a:
-        target = st.slider("Target keuntungan mingguan (Rp)", 3_000_000, 8_000_000, int(base_t), 100_000)
+        target = st.number_input("Target keuntungan mingguan (Rp)", value=base_t, step=100_000.0,
+                                 help="Ubah target laba. Tidak ada batas tetap agar nilai target besar tetap dapat disimulasikan.")
         sim["sasaran"].loc[sim["sasaran"]["jenis"] == "keuntungan", "target"] = target
     with col_b:
         with st.expander("Anggaran sumber daya", expanded=False):
             for r in d["sumber_daya"].itertuples():
-                nilai = st.number_input(f"{r.nama} (Rp)", min_value=0, value=int(r.anggaran), step=10_000, key=f"sim_{r.kode}")
+                nilai = st.number_input(f"{r.nama} (Rp)", min_value=0, value=int(r.anggaran), step=10_000,
+                                        key=f"sim_{r.kode}", help="Anggaran simulasi untuk satu sumber daya.")
                 sim["sumber_daya"].loc[sim["sumber_daya"]["kode"] == r.kode, "anggaran"] = nilai
                 sim["sasaran"].loc[(sim["sasaran"]["jenis"] == "sumber_daya") & (sim["sasaran"]["sumber_kode"] == r.kode), "target"] = nilai
     h = hitung_semua(sim, gp_bulat=gp_bulat)
     if not h["ringkasan"]:
-        st.error("Skenario ini tidak layak dihitung.")
+        pesan = h["gp"].get("pesan", "") if h.get("gp") else ""
+        st.error("Skenario belum menghasilkan solusi. Coba turunkan target keuntungan atau naikkan anggaran "
+                 "sumber daya yang menjadi kendala keras. " + pesan)
         return
     a, b = hasil["ringkasan"], h["ringkasan"]
     cols = st.columns(4)
@@ -602,6 +824,49 @@ def halaman_simulasi():
     for ct in (h["tr"]["catatan"] if h["tr"] else []):
         st.caption(f"Catatan transportasi: {ct}")
     tampil(h["gp"]["tabel_sasaran"])
+    nama_skenario = st.text_input("Nama skenario untuk disimpan", key="nama_skenario",
+                                  help="Riwayat tersimpan selama sesi aplikasi ini berlangsung.")
+    if st.button("Simpan skenario", disabled=not nama_skenario.strip()):
+        simpan_skenario(nama_skenario.strip(), b, h["gp"])
+        st.success(f"Skenario '{nama_skenario.strip()}' disimpan.")
+    riwayat = st.session_state.get("riwayat_skenario", [])
+    if riwayat:
+        st.subheader("Riwayat skenario")
+        tampil(pd.DataFrame([{
+            "Nama": item["nama"],
+            "Total unit": item["ringkasan"]["total_unit"],
+            "Keuntungan (Rp)": item["ringkasan"]["keuntungan_produksi"],
+            "Biaya kirim (Rp)": item["ringkasan"]["biaya_kirim"],
+            "Keuntungan bersih (Rp)": item["ringkasan"]["keuntungan_bersih"],
+        } for item in riwayat]))
+        id_ke = [item["id"] for item in riwayat]
+        nama_per_id = {item["id"]: f"{index + 1}. {item['nama']}" for index, item in enumerate(riwayat)}
+        kiri, kanan = st.columns(2)
+        with kiri:
+            hapus_id = st.selectbox("Pilih skenario untuk dihapus", id_ke,
+                                    format_func=lambda k: nama_per_id[k], key="hapus_skenario")
+            if st.button("Hapus skenario terpilih"):
+                st.session_state["riwayat_skenario"] = [item for item in riwayat if item["id"] != hapus_id]
+                st.rerun()
+        if len(riwayat) >= 2:
+            with kanan:
+                id_a = st.selectbox("Skenario pertama", id_ke, format_func=lambda k: nama_per_id[k], key="banding_a")
+                id_b = st.selectbox("Skenario kedua", id_ke, index=1,
+                                    format_func=lambda k: nama_per_id[k], key="banding_b")
+            if id_a != id_b:
+                a_item = next(item for item in riwayat if item["id"] == id_a)
+                b_item = next(item for item in riwayat if item["id"] == id_b)
+                st.subheader("Perbandingan skenario")
+                kolom_a, kolom_b = st.columns(2)
+                for kolom, item in ((kolom_a, a_item), (kolom_b, b_item)):
+                    kolom.markdown(f"**{item['nama']}**")
+                    kolom.metric("Total produksi", f"{item['ringkasan']['total_unit']} unit")
+                    kolom.metric("Keuntungan bersih", rupiah(item["ringkasan"]["keuntungan_bersih"]))
+                    kolom.write("Produksi per produk")
+                    kolom.dataframe(pd.DataFrame({
+                        "Kode produk": list(item["produksi"].keys()),
+                        "Unit": list(item["produksi"].values()),
+                    }), hide_index=True)
     st.subheader("Pengaruh target keuntungan terhadap lembur")
     lo, hi = st.slider("Rentang target (Rp)", 3_000_000, 8_000_000, (4_000_000, 7_000_000), 500_000)
     sw = sweep_target(sim, list(np.arange(lo, hi + 1, 250_000)), gp_bulat=gp_bulat)
@@ -646,18 +911,44 @@ def halaman_panduan():
         st.markdown("Solusi awal dicari dengan **North-West Corner**, **Least Cost**, dan **VAM**. Solusi optimum diuji dengan nilai "
                     "`u` dan `v`: seluruh indeks perbaikan `c - (u + v)` bernilai nol atau positif berarti solusi sudah optimum. "
                     "Bila total pasokan tidak sama dengan total permintaan, aplikasi menambahkan pasar atau workshop dummy.")
+    st.subheader("Glosarium")
+    st.markdown(
+        "- **Harga bayangan:** perkiraan kenaikan keuntungan maksimum jika anggaran suatu sumber daya ditambah Rp1, selama kondisi model tetap sama.\n"
+        "- **Deviasi:** selisih antara target dan hasil. Deviasi `d-` berarti target kurang, sedangkan `d+` berarti hasil lebih.\n"
+        "- **VAM (Vogel's Approximation Method):** cara menyusun solusi awal pengiriman dengan melihat selisih dua ongkos terkecil.\n"
+        "- **Kendala keras:** batas yang wajib dipenuhi dan tidak boleh dilanggar, misalnya anggaran sumber daya yang bukan sasaran.")
     with st.expander("Asumsi dan keterbatasan"):
         st.markdown(
             "- Hubungan antara jumlah produksi dan pemakaian sumber daya bersifat linear (proporsional).\n"
             "- Produk berupa unit utuh, sehingga solusi pecahan dibulatkan lalu diuji ulang. Pembulatan dapat menggeser capaian sasaran sedikit.\n"
             "- Keuntungan per unit sudah memperhitungkan biaya sumber daya. Biaya kirim dihitung terpisah pada keuntungan bersih.\n"
-            "- Data di aplikasi publik dipakai bersama. Untuk penyimpanan permanen dan banyak pengguna diperlukan database online.")
+            "- Data di aplikasi publik dipakai bersama. Supabase opsional tersedia untuk menyimpan perubahan secara permanen.")
     st.markdown('<div class="foot">Linear Programming · Goal Programming · Transportasi</div>', unsafe_allow_html=True)
 
 
-PETA = {
-    MENU[0]: halaman_beranda, MENU[1]: halaman_ringkasan, MENU[2]: halaman_lp, MENU[3]: halaman_gp,
-    MENU[4]: halaman_transport, MENU[5]: halaman_simulasi, MENU[6]: halaman_data, MENU[7]: halaman_io,
-    MENU[8]: halaman_panduan,
+PAGES = {
+    "Beranda": st.Page(halaman_beranda, title="Beranda", icon=":material/home:"),
+    "Ringkasan": st.Page(halaman_ringkasan, title="Ringkasan", icon=":material/assessment:"),
+    "Linear Programming": st.Page(halaman_lp, title="Linear Programming", icon=":material/show_chart:"),
+    "Goal Programming": st.Page(halaman_gp, title="Goal Programming", icon=":material/flag:"),
+    "Transportasi": st.Page(halaman_transport, title="Transportasi", icon=":material/local_shipping:"),
+    "Simulasi": st.Page(halaman_simulasi, title="Simulasi", icon=":material/science:"),
+    "Data Master": st.Page(halaman_data, title="Data Master", icon=":material/table_view:"),
+    "Import & Export": st.Page(halaman_io, title="Import & Export", icon=":material/import_export:"),
+    "Panduan": st.Page(halaman_panduan, title="Panduan", icon=":material/menu_book:"),
 }
-PETA[halaman]()
+nav = st.navigation({
+    "": [PAGES["Beranda"]],
+    "Analisis": [PAGES["Ringkasan"], PAGES["Linear Programming"], PAGES["Goal Programming"],
+                 PAGES["Transportasi"], PAGES["Simulasi"]],
+    "Data": [PAGES["Data Master"], PAGES["Import & Export"]],
+    "Bantuan": [PAGES["Panduan"]],
+}, position="sidebar")
+
+if _pin_aktif:
+    with st.sidebar:
+        st.text_input("Kode admin (untuk mengubah data)", type="password", key="kode_admin",
+                      help="Masukkan kode admin yang diatur pada Secrets untuk mengubah data.")
+        st.caption("Mode admin aktif." if admin_ok() else "Mode lihat saja.")
+
+nav.run()

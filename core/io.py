@@ -16,6 +16,21 @@ from .pipeline import rupiah, rute_optimum, tabel_transport
 # --------------------------------------------------------------------------
 def validasi(d: dict) -> list[str]:
     err = []
+    for nama in ("produk", "sumber_daya", "sasaran", "workshop", "pasar"):
+        if nama in d and d[nama].empty:
+            err.append(f"Tabel {nama} belum memiliki data. Tambahkan sedikitnya satu baris.")
+    numerik = {
+        "sumber_daya": ["anggaran"], "produk": ["keuntungan"], "sasaran": ["prioritas", "target"],
+        "workshop": ["kapasitas"], "pasar": ["permintaan"], "laporan": ["biaya_lain"],
+        "biaya": [c for c in d["biaya"].columns if c != "kode_produk"],
+        "ongkos": [c for c in d["ongkos"].columns if c != "workshop"],
+    }
+    numerik["laporan"].extend(c for c in d["produk"]["kode"] if c in d["laporan"].columns)
+    for tabel, kolom in numerik.items():
+        for kol in kolom:
+            nilai = pd.to_numeric(d[tabel][kol], errors="coerce")
+            if nilai.isna().any() or nilai.isin([float("inf"), float("-inf")]).any():
+                err.append(f"Tabel {tabel}: kolom {kol} harus berisi angka yang valid.")
     for nama, kol in (("sumber_daya", "kode"), ("produk", "kode")):
         s = d[nama][kol].astype(str).str.strip()
         if (s == "").any() or s.isna().any():
@@ -218,6 +233,23 @@ def export_pdf(d: dict, hasil: dict) -> bytes:
             "Komponen": ["Total unit per minggu", "Keuntungan produksi", "Biaya kirim", "Keuntungan bersih (estimasi)"],
             "Nilai": [str(ring["total_unit"]), rupiah(ring["keuntungan_produksi"]), rupiah(ring["biaya_kirim"]),
                       rupiah(ring["keuntungan_bersih"])]}), [90, 60])
+    if gp["status"] == "optimum" and len(gp["x"]):
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        nama_produk = d["produk"].set_index("kode")["nama"]
+        fig, ax = plt.subplots(figsize=(8, 3.5))
+        ax.bar([nama_produk.get(k, k) for k in gp["x"].index], gp["x"].values, color="#8A5A2B")
+        ax.set_title("Rencana produksi per produk")
+        ax.set_ylabel("Jumlah unit")
+        ax.tick_params(axis="x", labelrotation=20)
+        fig.tight_layout()
+        gambar = io.BytesIO()
+        fig.savefig(gambar, format="png", dpi=150)
+        plt.close(fig)
+        gambar.seek(0)
+        pdf.image(gambar, w=170)
     if lp["status"] == "optimum":
         pdf.set_font("Helvetica", "B", 11)
         pdf.cell(0, 7, f"1. Linear Programming (Z = {rupiah(lp['Z'])})", ln=1)

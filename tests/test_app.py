@@ -6,6 +6,9 @@ from streamlit.testing.v1 import AppTest
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 at = AppTest.from_file(os.path.join(root, "app.py"), default_timeout=90)
 at.run()
-for h in list(at.sidebar.radio[0].options):
-    at.sidebar.radio[0].set_value(h).run()
-    print(f"{h:30s} exception={len(at.exception)} error={len(at.error)}", [e.value[:90] for e in at.exception][:1])
+assert not at.exception, [e.message for e in at.exception]
+for page_hash, info in list(at._registered_pages.items()):
+    at._page_hash = page_hash
+    at.run()
+    print(f"{info.get('page_name', page_hash):30s} exception={len(at.exception)} error={len(at.error)}")
+    assert not at.exception, [e.message for e in at.exception]

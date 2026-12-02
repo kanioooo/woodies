@@ -5,10 +5,15 @@ di aplikasi memakai st.data_editor lalu memanggil simpan() untuk menulis ulang t
 """
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 import pandas as pd
+import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
 
 DB_PATH = os.environ.get("WOODIES_DB", os.path.join(os.path.dirname(os.path.dirname(__file__)), "woodies.db"))
 
@@ -72,7 +77,48 @@ def _conn() -> sqlite3.Connection:
     return sqlite3.connect(DB_PATH)
 
 
+def _supabase_config() -> tuple[str, str] | None:
+    """Ambil kredensial Supabase; tanpa secrets, gunakan SQLite seperti biasa."""
+    try:
+        url = str(st.secrets.get("SUPABASE_URL", "")).rstrip("/")
+        key = str(st.secrets.get("SUPABASE_KEY", ""))
+    except StreamlitSecretNotFoundError:
+        return None
+    if not url and not key:
+        return None
+    if not url or not key:
+        raise ValueError("SUPABASE_URL dan SUPABASE_KEY harus diisi bersama.")
+    return url, key
+
+
+def _supabase_request(method: str, path: str, payload=None):
+    config = _supabase_config()
+    if config is None:
+        raise RuntimeError("Konfigurasi Supabase tidak tersedia.")
+    url, key = config
+    headers = {"apikey": key, "Authorization": f"Bearer {key}", "Accept": "application/json"}
+    body = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        headers["Prefer"] = "resolution=merge-duplicates,return=minimal"
+        body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+    request = Request(f"{url}/rest/v1/{path}", data=body, headers=headers, method=method)
+    try:
+        with urlopen(request, timeout=15) as response:
+            raw = response.read()
+            return json.loads(raw) if raw else None
+    except (HTTPError, URLError) as exc:
+        raise RuntimeError(f"Penyimpanan Supabase gagal: {exc}") from exc
+
+
 def simpan(nama: str, df: pd.DataFrame) -> None:
+    if _supabase_config() is not None:
+        _supabase_request("POST", "woodies_data?on_conflict=table_name",
+                          [{"table_name": nama, "data": {
+                              "columns": list(df.columns),
+                              "rows": df.to_dict(orient="records"),
+                          }}])
+        return
     with _conn() as c:
         df.to_sql(nama, c, if_exists="replace", index=False)
 
@@ -85,6 +131,20 @@ def simpan_semua(data: dict[str, pd.DataFrame]) -> None:
 def muat_semua() -> dict[str, pd.DataFrame]:
     """Baca semua tabel; bila database belum ada atau tidak lengkap, isi dengan data awal."""
     awal = data_awal()
+    if _supabase_config() is not None:
+        rows = _supabase_request("GET", "woodies_data?select=table_name,data")
+        hasil = {}
+        for row in rows or []:
+            data = row["data"]
+            hasil[row["table_name"]] = (
+                pd.DataFrame(data.get("rows", []), columns=data.get("columns", []))
+                if isinstance(data, dict) else pd.DataFrame(data)
+            )
+        for k in TABEL:
+            if k not in hasil:
+                hasil[k] = awal[k]
+                simpan(k, awal[k])
+        return rapikan(hasil)
     ada = os.path.exists(DB_PATH)
     hasil = {}
     if ada:
