@@ -13,6 +13,7 @@ import streamlit as st
 
 from core import db, io as cio, models as m
 from core.pipeline import hitung_semua, rupiah, rute_optimum, sweep_target, tabel_transport
+from halaman_kalkulator import halaman_kalkulator
 
 st.set_page_config(page_title="Sistem Optimasi Mebel", page_icon="🪵", layout="wide",
                    initial_sidebar_state="expanded")
@@ -940,7 +941,8 @@ PAGES = {
 nav = st.navigation({
     "": [PAGES["Beranda"]],
     "Analisis": [PAGES["Ringkasan"], PAGES["Linear Programming"], PAGES["Goal Programming"],
-                 PAGES["Transportasi"], PAGES["Simulasi"]],
+                 PAGES["Transportasi"], PAGES["Simulasi"],
+                 st.Page(halaman_kalkulator, title="Kalkulator", icon=":material/calculate:")],
     "Data": [PAGES["Data Master"], PAGES["Import & Export"]],
     "Bantuan": [PAGES["Panduan"]],
 }, position="sidebar")
