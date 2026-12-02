@@ -26,6 +26,18 @@ Database `woodies.db` dibuat otomatis saat pertama kali dijalankan.
 3. Catatan: penyimpanan file di Streamlit Cloud bersifat sementara. Data hasil edit bisa hilang saat aplikasi restart.
    Gunakan menu **Import & Export** untuk menyimpan cadangan, atau ganti SQLite dengan database online (mis. Supabase).
 
+## Membatasi pengubahan data (opsional)
+
+Agar pengunjung publik hanya bisa melihat dan mengunduh, atur kode admin.
+Di Streamlit Cloud: App > Settings > Secrets, lalu isi:
+
+```
+ADMIN_PIN = "kode-rahasia-kalian"
+```
+
+Tanpa pengaturan ini, semua orang dapat mengubah data. Dengan pengaturan ini, menu Data Master dan
+Import hanya bisa diubah setelah kode admin dimasukkan di sidebar.
+
 ## Struktur
 
 ```
@@ -34,5 +46,6 @@ core/db.py        database SQLite dan data awal
 core/models.py    model LP, Goal Programming, Transportasi
 core/pipeline.py  penyambung tiga metode, simulasi
 core/io.py        import/export Excel, JSON, PDF, validasi
+.streamlit/       tema tampilan (config.toml)
 tests/            uji hasil terhadap angka Bab 3
 ```
